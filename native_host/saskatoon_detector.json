@@ -1,0 +1,7 @@
+{
+  "name": "saskatoon_detector",
+  "description": "Saskatoon credit detection via ML model",
+  "path": "/Users/tannerje/conductor/workspaces/saskatoon/washington-v1/native_host/credits_detector.py",
+  "type": "stdio",
+  "allowed_extensions": ["saskatoon@disney-auto-viewer"]
+}

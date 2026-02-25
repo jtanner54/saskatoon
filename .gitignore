@@ -1,0 +1,5 @@
+training_data/
+model_output/
+__pycache__/
+venv/
+.DS_Store

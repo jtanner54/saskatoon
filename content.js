@@ -1,5 +1,6 @@
 (function () {
   "use strict";
+  console.log("[Saskatoon] Content script loaded on", window.location.href);
 
   // ==========================================================
   // Configuration & State
@@ -10,9 +11,14 @@
     CLICK_COOLDOWN_MS: 5000,
     FULLSCREEN_DELAY_MS: 1000,
     SUBTITLE_DELAY_MS: 4000,
+    CREDIT_DETECT_START_SEC: 300,   // Start scanning with 5 min remaining
+    CREDIT_DETECT_INTERVAL_MS: 10000, // Check every 10 seconds
+    CREDIT_CONFIRM_DELAY_MS: 3000,  // Re-check 3 seconds after first detection
+    CREDIT_CONFIDENCE_THRESHOLD: 0.70,
     autoNextEpisode: true,
     autoFullscreen: true,
     autoSubtitles: true,
+    creditDetection: true,
   };
 
   const state = {
@@ -21,6 +27,10 @@
     userEnteredFullscreen: false,
     needsFullscreenRestore: false,
     subtitleLanguage: null,
+    creditDetectionTimer: null,
+    creditDetectionActive: false,
+    consecutiveCreditHits: 0,
+    creditsSkipped: false,
   };
 
   // ==========================================================
@@ -208,6 +218,73 @@
   }
 
   // ==========================================================
+  // Feature 4: ML Credit Detection
+  // ==========================================================
+
+  function startCreditDetection() {
+    if (state.creditDetectionActive || state.creditsSkipped) return;
+    if (!CONFIG.creditDetection) return;
+
+    state.creditDetectionActive = true;
+    state.consecutiveCreditHits = 0;
+    console.log("[Saskatoon] Credit detection started");
+
+    runCreditCheck();
+    state.creditDetectionTimer = setInterval(runCreditCheck, CONFIG.CREDIT_DETECT_INTERVAL_MS);
+  }
+
+  function stopCreditDetection() {
+    if (state.creditDetectionTimer) {
+      clearInterval(state.creditDetectionTimer);
+      state.creditDetectionTimer = null;
+    }
+    state.creditDetectionActive = false;
+    state.consecutiveCreditHits = 0;
+  }
+
+  function runCreditCheck() {
+    browser.runtime.sendMessage({ action: "analyzeFrame" })
+      .then((result) => {
+        if (result.error) {
+          console.warn("[Saskatoon] Credit detection error:", result.error);
+          return;
+        }
+
+        const isCredits = result.isCredits && result.confidence >= CONFIG.CREDIT_CONFIDENCE_THRESHOLD;
+        console.log("[Saskatoon] Credit check:", result.class, result.confidence, isCredits ? "HIT" : "miss");
+
+        if (isCredits) {
+          state.consecutiveCreditHits++;
+          if (state.consecutiveCreditHits >= 2) {
+            skipCredits();
+          } else {
+            // First detection — re-check sooner to confirm
+            clearInterval(state.creditDetectionTimer);
+            state.creditDetectionTimer = setTimeout(() => {
+              runCreditCheck();
+              // Resume normal interval after confirmation check
+              state.creditDetectionTimer = setInterval(runCreditCheck, CONFIG.CREDIT_DETECT_INTERVAL_MS);
+            }, CONFIG.CREDIT_CONFIRM_DELAY_MS);
+          }
+        } else {
+          state.consecutiveCreditHits = 0;
+        }
+      })
+      .catch((err) => {
+        console.warn("[Saskatoon] Credit detection failed:", err);
+      });
+  }
+
+  function skipCredits() {
+    console.log("[Saskatoon] Credits confirmed — skipping");
+    stopCreditDetection();
+    state.creditsSkipped = true;
+
+    // The "Next Episode" button is already visible in the player controls during credits
+    tryClickNextEpisode();
+  }
+
+  // ==========================================================
   // Post-Transition Orchestration
   // ==========================================================
 
@@ -269,21 +346,45 @@
   function setupVideoListener() {
     function attachToVideo() {
       const video = document.querySelector(SELECTORS.videoElement);
-      if (video && !video._saskatoonAttached) {
+      if (!video) {
+        console.log("[Saskatoon] No video element found yet");
+        return;
+      }
+      if (video._saskatoonAttached) return;
+      console.log("[Saskatoon] Video element found, attaching listeners. Duration:", video.duration, "readyState:", video.readyState);
+      {
         video.addEventListener("ended", () => {
           setTimeout(() => tryClickNextEpisode(), 1000);
         });
 
+        let lastLoggedSecond = -1;
         video.addEventListener("timeupdate", () => {
           if (video.duration && video.currentTime > 0) {
             const remaining = video.duration - video.currentTime;
+            const sec = Math.floor(remaining);
+            if (sec !== lastLoggedSecond) {
+              lastLoggedSecond = sec;
+              const mins = Math.floor(sec / 60);
+              const secs = sec % 60;
+              console.log(`[Saskatoon] Remaining: ${mins}:${secs.toString().padStart(2, "0")} (${sec}s) | Duration: ${Math.floor(video.duration)}s | Detection: ${state.creditDetectionActive ? "ACTIVE" : "off"}`);
+            }
             if (remaining < 30) {
               rememberSubtitleState();
             }
             if (remaining < 10 && document.fullscreenElement) {
               state.userEnteredFullscreen = true;
             }
+            // Start credit detection when near end of episode
+            if (remaining < CONFIG.CREDIT_DETECT_START_SEC && remaining > 5) {
+              startCreditDetection();
+            }
           }
+        });
+
+        // Reset credit detection state when a new video starts playing
+        video.addEventListener("loadeddata", () => {
+          stopCreditDetection();
+          state.creditsSkipped = false;
         });
 
         video._saskatoonAttached = true;
@@ -305,11 +406,13 @@
         "autoFullscreen",
         "autoSubtitles",
         "subtitleLanguage",
+        "creditDetection",
       ]);
       if (stored.autoNextEpisode !== undefined) CONFIG.autoNextEpisode = stored.autoNextEpisode;
       if (stored.autoFullscreen !== undefined) CONFIG.autoFullscreen = stored.autoFullscreen;
       if (stored.autoSubtitles !== undefined) CONFIG.autoSubtitles = stored.autoSubtitles;
       if (stored.subtitleLanguage) state.subtitleLanguage = stored.subtitleLanguage;
+      if (stored.creditDetection !== undefined) CONFIG.creditDetection = stored.creditDetection;
     } catch (e) {
       // Settings load failed, using defaults
     }
@@ -320,6 +423,7 @@
       if (changes.autoFullscreen) CONFIG.autoFullscreen = changes.autoFullscreen.newValue;
       if (changes.autoSubtitles) CONFIG.autoSubtitles = changes.autoSubtitles.newValue;
       if (changes.subtitleLanguage) state.subtitleLanguage = changes.subtitleLanguage.newValue;
+      if (changes.creditDetection) CONFIG.creditDetection = changes.creditDetection.newValue;
     });
 
     // Track fullscreen state and auto-restore on transition
@@ -340,6 +444,58 @@
           setTimeout(() => restoreFullscreen(), CONFIG.FULLSCREEN_DELAY_MS);
           setTimeout(() => tryReenableSubtitles(), CONFIG.SUBTITLE_DELAY_MS);
         }
+      }
+    });
+
+    // Flash overlay helper — appends to fullscreen element when in fullscreen
+    function showFlash(text, bg) {
+      const flash = document.createElement("div");
+      flash.textContent = text;
+      flash.style.cssText = `position:fixed;top:20px;right:20px;z-index:2147483647;background:${bg};color:#fff;padding:10px 18px;border-radius:8px;font:14px sans-serif;pointer-events:none;`;
+      (document.fullscreenElement || document.body).appendChild(flash);
+      return flash;
+    }
+
+    // F8: save as not_credits + analyze | F9: save as credits + analyze | F10: retrain model
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "F10") {
+        e.preventDefault();
+        const flash = showFlash("Retraining model... (this may take a few minutes)", "#7c3aed");
+
+        browser.runtime.sendMessage({ action: "retrain" })
+        .then((resp) => {
+          if (resp.success) {
+            flash.textContent = `Retrained! ${resp.accuracy || "Done"}`;
+            flash.style.background = "#2a8a2a";
+          } else {
+            flash.textContent = "Retrain failed: " + (resp.error || "unknown error").slice(0, 100);
+            flash.style.background = "#8a2a2a";
+          }
+          setTimeout(() => flash.remove(), 6000);
+        }).catch((err) => {
+          flash.textContent = "Error: " + err.message;
+          flash.style.background = "#8a2a2a";
+          setTimeout(() => flash.remove(), 5000);
+        });
+        return;
+      }
+      if (e.key === "F8" || e.key === "F9") {
+        e.preventDefault();
+        const saveLabel = e.key === "F9" ? "credits" : "not_credits";
+        const flash = showFlash(`Saving to ${saveLabel} + analyzing...`, "#0072d2");
+
+        browser.runtime.sendMessage({ action: "analyzeFrame", saveAs: saveLabel })
+        .then((resp) => {
+          const label = resp.isCredits ? "CREDITS" : "NOT CREDITS";
+          const agree = (resp.isCredits && saveLabel === "credits") || (!resp.isCredits && saveLabel === "not_credits");
+          flash.textContent = `${agree ? "OK" : "DISAGREE"}: model says ${label} (${(resp.confidence * 100).toFixed(0)}%) | saved to ${saveLabel}`;
+          flash.style.background = agree ? "#2a8a2a" : "#d97706";
+          setTimeout(() => flash.remove(), 4000);
+        }).catch((err) => {
+          flash.textContent = "Error: " + err.message;
+          flash.style.background = "#8a2a2a";
+          setTimeout(() => flash.remove(), 3000);
+        });
       }
     });
 
