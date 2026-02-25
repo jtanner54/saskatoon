@@ -27,42 +27,18 @@
     .setting:last-child { border-bottom: none; }
     label { cursor: pointer; flex: 1; }
 
-    /* Toggle switch */
-    .toggle {
-      position: relative;
-      width: 40px;
-      height: 22px;
+    /* Status icons */
+    .setting .status-icon {
+      font-size: 13px;
+      margin-left: 8px;
       flex-shrink: 0;
-    }
-    .toggle input {
-      opacity: 0;
-      width: 0;
-      height: 0;
-    }
-    .slider {
-      position: absolute;
-      inset: 0;
-      background: #555;
-      border-radius: 22px;
       cursor: pointer;
-      transition: background 0.2s;
     }
-    .slider::before {
-      content: "";
-      position: absolute;
-      width: 16px;
-      height: 16px;
-      left: 3px;
-      bottom: 3px;
-      background: #fff;
-      border-radius: 50%;
-      transition: transform 0.2s;
+    .setting .status-icon.on {
+      color: #0072d2;
     }
-    .toggle input:checked + .slider {
-      background: #0072d2;
-    }
-    .toggle input:checked + .slider::before {
-      transform: translateX(18px);
+    .setting .status-icon.off {
+      color: #cc3333;
     }
 
     select {
@@ -82,6 +58,20 @@
       color: #999;
       text-align: center;
     }
+    .retrain-btn {
+      width: 100%;
+      padding: 8px;
+      margin-top: 10px;
+      background: #7c3aed;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .retrain-btn:hover { background: #6d28d9; }
+    .retrain-btn:disabled { background: #4a4d5a; cursor: wait; }
 
     /* Setup screen */
     #setup-screen {
@@ -228,26 +218,26 @@
 
     <div class="setting">
       <label for="autoNext">Auto Next Episode</label>
-      <div class="toggle">
-        <input type="checkbox" id="autoNext" checked>
-        <span class="slider"></span>
-      </div>
+      <input type="checkbox" id="autoNext" checked style="display:none">
+      <span class="status-icon on" data-for="autoNext">&#10003;</span>
     </div>
 
     <div class="setting">
       <label for="autoFullscreen">Re-enter Fullscreen</label>
-      <div class="toggle">
-        <input type="checkbox" id="autoFullscreen" checked>
-        <span class="slider"></span>
-      </div>
+      <input type="checkbox" id="autoFullscreen" checked style="display:none">
+      <span class="status-icon on" data-for="autoFullscreen">&#10003;</span>
     </div>
 
     <div class="setting">
       <label for="autoSubtitles">Re-enable Subtitles</label>
-      <div class="toggle">
-        <input type="checkbox" id="autoSubtitles" checked>
-        <span class="slider"></span>
-      </div>
+      <input type="checkbox" id="autoSubtitles" checked style="display:none">
+      <span class="status-icon on" data-for="autoSubtitles">&#10003;</span>
+    </div>
+
+    <div class="setting">
+      <label for="creditDetection">Credit Detection (ML)</label>
+      <input type="checkbox" id="creditDetection" checked style="display:none">
+      <span class="status-icon on" data-for="creditDetection">&#10003;</span>
     </div>
 
     <div class="setting">
@@ -264,6 +254,7 @@
       </select>
     </div>
 
+    <button class="retrain-btn" id="retrain-btn">Retrain Model</button>
     <div class="status" id="status-text">Active on Disney+ tabs</div>
   </div>
 
